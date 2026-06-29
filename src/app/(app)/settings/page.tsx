@@ -13,18 +13,47 @@ import {
 export default function SettingsPage() {
   const { fetchWithAuth, userId, authLoading } = useAuthenticatedFetch();
   const [outlookConnected, setOutlookConnected] = useState(false);
+  const [casebitConnected, setCasebitConnected] = useState(false);
+  const [casebitConfigured, setCasebitConfigured] = useState(false);
+  const [casebitLoggedBy, setCasebitLoggedBy] = useState("");
+  const [casebitAutoPush, setCasebitAutoPush] = useState(true);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [casebitSyncing, setCasebitSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const autoSyncDone = useRef(false);
 
   useEffect(() => {
     if (!userId) return;
-    fetchWithAuth("/api/outlook/status")
-      .then((r) => parseApiJson<{ connected?: boolean }>(r))
-      .then((data) => setOutlookConnected(data.connected === true))
-      .catch(() => setOutlookConnected(false))
-      .finally(() => setLoading(false));
+    Promise.all([
+      fetchWithAuth("/api/outlook/status")
+        .then((r) => parseApiJson<{ connected?: boolean }>(r))
+        .then((data) => setOutlookConnected(data.connected === true))
+        .catch(() => setOutlookConnected(false)),
+      fetchWithAuth("/api/casebit/status")
+        .then((r) => parseApiJson<{ configured?: boolean; connected?: boolean }>(r))
+        .then((data) => {
+          setCasebitConfigured(data.configured === true);
+          setCasebitConnected(data.connected === true);
+        })
+        .catch(() => {
+          setCasebitConfigured(false);
+          setCasebitConnected(false);
+        }),
+    ]).finally(() => setLoading(false));
+  }, [userId, fetchWithAuth]);
+
+  useEffect(() => {
+    if (!userId) return;
+    fetchWithAuth("/api/casebit/settings")
+      .then((r) => parseApiJson<{ casebitLoggedBy?: string; casebitAutoPush?: boolean }>(r))
+      .then((data) => {
+        if (data.casebitLoggedBy) setCasebitLoggedBy(data.casebitLoggedBy);
+        if (typeof data.casebitAutoPush === "boolean") {
+          setCasebitAutoPush(data.casebitAutoPush);
+        }
+      })
+      .catch(() => {});
   }, [userId, fetchWithAuth]);
 
   useEffect(() => {
@@ -142,6 +171,78 @@ export default function SettingsPage() {
     }
   };
 
+  const handleImportCasebitCases = async () => {
+    setMessage(null);
+    setCasebitSyncing(true);
+    try {
+      const res = await fetchWithAuth("/api/casebit/import-cases", {
+        method: "POST",
+      });
+      const data = await parseApiJson<{
+        imported?: number;
+        skipped?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok) {
+        setMessage(data.error ?? "CaseBit import failed.");
+        return;
+      }
+      setMessage(
+        `Imported ${data.imported ?? 0} cases from CaseBit (${data.skipped ?? 0} already linked).`
+      );
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "CaseBit import failed.");
+    } finally {
+      setCasebitSyncing(false);
+    }
+  };
+
+  const handlePushToCasebit = async () => {
+    setMessage(null);
+    setCasebitSyncing(true);
+    const date = new Date().toISOString().slice(0, 10);
+    try {
+      const res = await fetchWithAuth(`/api/casebit/push?date=${date}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await parseApiJson<{
+        pushed?: number;
+        failed?: number;
+        error?: string;
+      }>(res);
+      if (!res.ok) {
+        setMessage(data.error ?? "Push to CaseBit failed.");
+        return;
+      }
+      setMessage(
+        `Pushed ${data.pushed ?? 0} entries to CaseBit${data.failed ? ` (${data.failed} skipped/failed)` : ""}.`
+      );
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Push to CaseBit failed.");
+    } finally {
+      setCasebitSyncing(false);
+    }
+  };
+
+  const handleSaveCasebitSettings = async () => {
+    setMessage(null);
+    try {
+      await fetchWithAuth("/api/casebit/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          casebitLoggedBy: casebitLoggedBy.trim() || undefined,
+          casebitAutoPush,
+        }),
+      });
+      setMessage("CaseBit settings saved.");
+    } catch {
+      setMessage("Failed to save CaseBit settings.");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -206,6 +307,92 @@ export default function SettingsPage() {
                 CaseClock will request read-only Mail access.
               </p>
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader
+          title="Connect CaseBit"
+          subtitle="Push approved time entries to casebit.ai"
+        />
+        <CardContent className="space-y-4">
+          {loading ? (
+            <p className="text-sm text-slate-500">Checking connection...</p>
+          ) : !casebitConfigured ? (
+            <div className="space-y-2 text-sm text-slate-600">
+              <p>
+                Add CaseBit Firebase Admin credentials to your environment:
+              </p>
+              <ul className="list-inside list-disc space-y-1 font-mono text-xs text-slate-500">
+                <li>CASEBIT_ADMIN_CLIENT_EMAIL</li>
+                <li>CASEBIT_ADMIN_PRIVATE_KEY</li>
+                <li>CASEBIT_ADMIN_PROJECT_ID (optional, default: case-manager-app)</li>
+              </ul>
+            </div>
+          ) : (
+            <>
+              <div
+                className={`inline-flex rounded-full px-3 py-1 text-sm ${
+                  casebitConnected
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-amber-50 text-amber-700"
+                }`}
+              >
+                {casebitConnected
+                  ? "Connected to CaseBit"
+                  : "Configured but connection failed"}
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Logged by (attorney name/email on CaseBit entries)
+                  </label>
+                  <input
+                    type="text"
+                    value={casebitLoggedBy}
+                    onChange={(e) => setCasebitLoggedBy(e.target.value)}
+                    placeholder="e.g. jon@calljonnylaw.com"
+                    className="mt-1 w-full rounded-lg border border-slate-200 px-4 py-2 text-sm"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={casebitAutoPush}
+                    onChange={(e) => setCasebitAutoPush(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  Auto-push entries when approved
+                </label>
+                <Button size="sm" variant="secondary" onClick={handleSaveCasebitSettings}>
+                  Save CaseBit settings
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap gap-3 border-t border-slate-100 pt-4">
+                <Button
+                  onClick={handleImportCasebitCases}
+                  disabled={casebitSyncing || !casebitConnected}
+                >
+                  {casebitSyncing ? "Working..." : "Import cases from CaseBit"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handlePushToCasebit}
+                  disabled={casebitSyncing || !casebitConnected}
+                >
+                  Push today&apos;s entries
+                </Button>
+              </div>
+              <p className="text-sm text-slate-500">
+                Import cases first so each matter has a CaseBit case ID. Approved
+                billable entries sync to{" "}
+                <span className="font-mono text-xs">cases/&#123;id&#125;/timeEntries</span>{" "}
+                in CaseBit.
+              </p>
+            </>
           )}
         </CardContent>
       </Card>
