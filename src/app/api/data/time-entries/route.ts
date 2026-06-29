@@ -113,6 +113,46 @@ export async function POST(request: NextRequest) {
 
       await saveTimeEntry(entry);
 
+      // Push to CaseBit when configured
+      let casebitPush: { success: boolean; casebitId?: string; error?: string } | undefined;
+      if (entry.billable) {
+        const settings = await getSettings(userId);
+        const autoPush = settings.casebitAutoPush !== false;
+        if (autoPush) {
+          const { isCasebitConfigured } = await import("@/lib/casebit-admin");
+          if (isCasebitConfigured()) {
+            const cases = await getCases(userId);
+            const caseData = cases.find((c) => c.id === finalCaseId);
+            const outlook = await getOutlookTokens(userId, request);
+            const loggedBy =
+              settings.casebitLoggedBy?.trim() ||
+              process.env.CASEBIT_LOGGED_BY?.trim() ||
+              outlook?.email?.trim() ||
+              settings.userEmail?.trim() ||
+              "CaseClock";
+            if (caseData) {
+              const { pushTimeEntryToCasebit } = await import(
+                "@/lib/casebit-sync"
+              );
+              const pushResult = await pushTimeEntryToCasebit(
+                entry,
+                caseData,
+                loggedBy
+              );
+              casebitPush = pushResult;
+              if (pushResult.success && pushResult.casebitId) {
+                await saveTimeEntry({
+                  ...entry,
+                  casebitSyncId: pushResult.casebitId,
+                  casebitSyncedAt: new Date().toISOString(),
+                });
+                entry.casebitSyncId = pushResult.casebitId;
+              }
+            }
+          }
+        }
+      }
+
       // Add external emails from source events to the case
       if (suggestedEntry.sourceEventIds?.length) {
         const [rawEvents, cases, settings] = await Promise.all([
@@ -145,7 +185,7 @@ export async function POST(request: NextRequest) {
         await saveSuggestedEntry(updated);
       }
 
-      return NextResponse.json({ success: true, entry });
+      return NextResponse.json({ success: true, entry, casebitPush });
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });

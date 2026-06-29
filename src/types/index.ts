@@ -139,6 +139,9 @@ export interface TimeEntry {
   description: string;
   billable: boolean;
   sourceSuggestedEntryId?: string;
+  /** CaseBit timeEntries doc id after sync */
+  casebitSyncId?: string;
+  casebitSyncedAt?: string;
   createdAt: Date | string;
   updatedAt: Date | string;
 }
@@ -153,6 +156,10 @@ export interface UserSettings {
   timezone: string;
   /** User's email (e.g. jon@calljonnylaw.com) - used to exclude internal emails when adding case emails */
   userEmail?: string;
+  /** Attorney name/email credited on CaseBit time entries */
+  casebitLoggedBy?: string;
+  /** Push approved entries to CaseBit automatically */
+  casebitAutoPush?: boolean;
 }
 
 // --- Webhook payload types ---

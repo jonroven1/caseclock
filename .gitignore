@@ -46,3 +46,4 @@ firebase-adminsdk*.json
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+.casebit-main.js
